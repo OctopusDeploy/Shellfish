@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -61,7 +63,7 @@ public class ShellCommandFixture_GrandchildPipes
             });
 
             WaitForGrandchildSpawn(grandchildPidFile, GrandchildSpawnTimeout);
-            WaitForImmediateChildExit(child!);
+            WaitForImmediateChildExit(child!.Id);
 
             var sw = Stopwatch.StartNew();
             cts.Cancel();
@@ -109,7 +111,7 @@ public class ShellCommandFixture_GrandchildPipes
             });
 
             WaitForGrandchildSpawn(grandchildPidFile, GrandchildSpawnTimeout);
-            WaitForImmediateChildExit(child!);
+            WaitForImmediateChildExit(child!.Id);
 
             var sw = Stopwatch.StartNew();
             cts.Cancel();
@@ -207,6 +209,136 @@ Start-Sleep -Seconds 600
         }
     }
 
+    // The direct Windows equivalent of the Unix tests above: the immediate child (cmd.exe) has already exited
+    // when we cancel, and its child (ping.exe) is still holding the inherited redirected pipes.
+    //   cmd /c start /b ping -n 600 127.0.0.1
+    // `start /b` creates ping with bInheritHandles=TRUE and cmd's std handles (our redirected pipes), then cmd exits.
+    // Unlike the PowerShell test above, nothing in the tree is alive when we cancel except the orphaned ping, so this
+    // exercises the "process has exited, waiting for the streams to reach EOF" wait.
+    [WindowsFact]
+    public void Execute_WhenWindowsChildHasExitedAndGrandchildHoldsRedirectedPipes_ShouldNotHangAfterCancellation()
+        => RunWindowsChildExitedScenario((executor, token) => executor.Execute(token));
+
+    [WindowsFact]
+    public void Execute_WhenWindowsChildHasExitedAndGrandchildHoldsRedirectedPipes_ShouldNotHangAfterCancellation_Async()
+        => RunWindowsChildExitedScenario((executor, token) => executor.ExecuteAsync(token).GetAwaiter().GetResult());
+
+    static void RunWindowsChildExitedScenario(Action<ShellCommand, CancellationToken> execute)
+    {
+        var stdOutLines = new ConcurrentQueue<string>();
+        var stdErr = new StringBuilder();
+        var childPid = 0;
+        var grandchildPid = 0;
+
+        var cmdPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+        var executor = new ShellCommand(cmdPath)
+            // String arguments (not an argument list) so cmd sees exactly what we write here.
+            .WithArguments("/c start /b ping -n 600 127.0.0.1")
+            .CaptureProcess(p => Volatile.Write(ref childPid, p.Id))
+            .WithStdOutTarget(line => stdOutLines.Enqueue(line))
+            .WithStdErrTarget(stdErr);
+
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            var executeTask = Task.Run(() =>
+            {
+                try { execute(executor, cts.Token); }
+                catch (OperationCanceledException) { /* expected */ }
+            });
+
+            var deadline = DateTime.UtcNow + GrandchildSpawnTimeout;
+            while (Volatile.Read(ref childPid) == 0 && DateTime.UtcNow < deadline) Thread.Sleep(10);
+            childPid.Should().NotBe(0, "test setup: CaptureProcess should have given us cmd's PID");
+
+            // Find ping by parent PID (only used for cleanup). Windows keeps the original parent PID on a process even after
+            // the parent has exited, so this works whether or not cmd is still running.
+            while (grandchildPid == 0 && DateTime.UtcNow < deadline)
+            {
+                grandchildPid = FindChildProcessId(childPid, "PING.EXE");
+                if (grandchildPid == 0) Thread.Sleep(50);
+            }
+            grandchildPid.Should().NotBe(0, "test setup: ping.exe should have been started by cmd.exe");
+
+            WaitForImmediateChildExit(childPid);
+
+            // Prove ping really did inherit our redirected stdout: output must keep arriving on our pipe after cmd has gone.
+            // If it doesn't, the grandchild-pipe scenario is not being exercised.
+            var linesWhenChildExited = stdOutLines.Count;
+            while (stdOutLines.Count <= linesWhenChildExited && DateTime.UtcNow < deadline) Thread.Sleep(50);
+            stdOutLines.Count.Should().BeGreaterThan(linesWhenChildExited,
+                "test setup: ping.exe should still be writing to our redirected stdout after cmd.exe has exited");
+            executeTask.IsCompleted.Should().BeFalse("test setup: Execute should still be waiting for the pipes to close");
+
+            var sw = Stopwatch.StartNew();
+            cts.Cancel();
+
+            var completed = executeTask.Wait(HangGuardTimeout);
+            sw.Stop();
+
+            completed.Should().BeTrue(
+                $"Execute() should return shortly after cancellation even when the immediate child has exited and a Windows " +
+                $"grandchild holds the redirected pipes. Elapsed since cancel: {sw.Elapsed.TotalSeconds:F1}s");
+        }
+        finally
+        {
+            if (grandchildPid != 0)
+            {
+                try { Process.GetProcessById(grandchildPid).Kill(); }
+                catch { /* already gone */ }
+            }
+        }
+    }
+
+    // Toolhelp snapshot rather than WMI so we don't need a System.Management reference on net472.
+    static int FindChildProcessId(int parentPid, string exeName)
+    {
+        var snapshot = CreateToolhelp32Snapshot(0x00000002 /* TH32CS_SNAPPROCESS */, 0);
+        if (snapshot == new IntPtr(-1)) return 0;
+        try
+        {
+            var entry = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32)) };
+            for (var ok = Process32First(snapshot, ref entry); ok; ok = Process32Next(snapshot, ref entry))
+            {
+                if (entry.th32ParentProcessID == parentPid && string.Equals(entry.szExeFile, exeName, StringComparison.OrdinalIgnoreCase))
+                    return (int)entry.th32ProcessID;
+            }
+            return 0;
+        }
+        finally
+        {
+            CloseHandle(snapshot);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct PROCESSENTRY32
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "Process32FirstW")]
+    static extern bool Process32First(IntPtr hSnapshot, ref PROCESSENTRY32 lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "Process32NextW")]
+    static extern bool Process32Next(IntPtr hSnapshot, ref PROCESSENTRY32 lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr hObject);
+
     static void WaitForGrandchildSpawn(string pidFile, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
@@ -224,13 +356,13 @@ Start-Sleep -Seconds 600
     // The grandchild PID file is written before the immediate child exits. If we cancel in that window we
     // only exercise the "child still running" path, which was never broken. Wait until the child is really gone
     // (and Process has had a moment to observe that) so the cancel lands while we are draining the pipes.
-    static void WaitForImmediateChildExit(Process child)
+    static void WaitForImmediateChildExit(int childPid)
     {
         var deadline = DateTime.UtcNow + GrandchildSpawnTimeout;
         while (DateTime.UtcNow < deadline)
         {
             bool running;
-            try { Process.GetProcessById(child.Id).Dispose(); running = true; }
+            try { Process.GetProcessById(childPid).Dispose(); running = true; }
             catch (ArgumentException) { running = false; }
             if (!running)
             {
