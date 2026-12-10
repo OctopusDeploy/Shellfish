@@ -18,6 +18,8 @@ class ShellfishProcess : IDisposable
         ? new WindowsAdapter()
         : new NixAdapter();
 
+    static readonly TimeSpan WaitForExitAfterKill = TimeSpan.FromSeconds(5);
+
     readonly Process process = new();
     readonly ShellCommandOptions? commandOptions;
     readonly Action<Process>? onCaptureProcess;
@@ -148,6 +150,22 @@ class ShellfishProcess : IDisposable
         // The legacy ShellExecutor would unconditionally kill the process upon cancellation.
         // We keep that default as it is the safest option for compatibility
         TryKillProcessAndChildrenRecursively();
+
+        if (commandOptions == ShellCommandOptions.DoNotThrowOnCancellation)
+        {
+            // We are about to return an exit code rather than throw, but the kill is asynchronous (on Linux and macOS it
+            // is `kill -TERM`), so the process may not have exited yet, in which case there is no exit code to read.
+            // Give it a moment. The timed overload of WaitForExit does not wait for the output streams, so anything
+            // else holding our redirected pipes open cannot block this.
+            try
+            {
+                process.WaitForExit((int)WaitForExitAfterKill.TotalMilliseconds);
+            }
+            catch (InvalidOperationException)
+            {
+                // The kill path may have already closed the process
+            }
+        }
     }
 
     // Task.WaitAsync(CancellationToken) only exists on net6+
@@ -173,7 +191,10 @@ class ShellfishProcess : IDisposable
             return process.ExitCode;
         }
         catch (InvalidOperationException ex)
-            when (ex.Message is "No process is associated with this object." or "Process was not started by this object, so requested information cannot be determined.")
+            when (ex.Message is "No process is associated with this object."
+                      or "Process was not started by this object, so requested information cannot be determined."
+                      // we were cancelled and asked it to stop, but it has not done so yet
+                      or "Process must exit before requested information can be determined.")
         {
             return -1;
         }
