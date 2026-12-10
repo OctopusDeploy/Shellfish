@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -43,9 +43,11 @@ public class ShellCommandFixture_GrandchildPipes
 
         var stdOut = new StringBuilder();
         var stdErr = new StringBuilder();
+        Process? child = null;
 
         var executor = new ShellCommand("/bin/sh")
             .WithArguments(new[] { "-c", script })
+            .CaptureProcess(p => child = p)
             .WithStdOutTarget(stdOut)
             .WithStdErrTarget(stdErr);
 
@@ -59,6 +61,7 @@ public class ShellCommandFixture_GrandchildPipes
             });
 
             WaitForGrandchildSpawn(grandchildPidFile, GrandchildSpawnTimeout);
+            WaitForImmediateChildExit(child!);
 
             var sw = Stopwatch.StartNew();
             cts.Cancel();
@@ -88,9 +91,11 @@ public class ShellCommandFixture_GrandchildPipes
 
         var stdOut = new StringBuilder();
         var stdErr = new StringBuilder();
+        Process? child = null;
 
         var executor = new ShellCommand("/bin/sh")
             .WithArguments(new[] { "-c", script })
+            .CaptureProcess(p => child = p)
             .WithStdOutTarget(stdOut)
             .WithStdErrTarget(stdErr);
 
@@ -99,11 +104,12 @@ public class ShellCommandFixture_GrandchildPipes
             using var cts = new CancellationTokenSource();
             var executeTask = Task.Run(() =>
             {
-                try { var f = executor.ExecuteAsync(cts.Token); }
+                try { executor.ExecuteAsync(cts.Token).GetAwaiter().GetResult(); }
                 catch (OperationCanceledException) { /* expected */ }
             });
 
             WaitForGrandchildSpawn(grandchildPidFile, GrandchildSpawnTimeout);
+            WaitForImmediateChildExit(child!);
 
             var sw = Stopwatch.StartNew();
             cts.Cancel();
@@ -213,6 +219,27 @@ Start-Sleep -Seconds 600
         throw new TimeoutException(
             $"Test setup failed: the grandchild PID was never written to '{pidFile}'. " +
             $"The grandchild-pipe scenario is not being exercised.");
+    }
+
+    // The grandchild PID file is written before the immediate child exits. If we cancel in that window we
+    // only exercise the "child still running" path, which was never broken. Wait until the child is really gone
+    // (and Process has had a moment to observe that) so the cancel lands while we are draining the pipes.
+    static void WaitForImmediateChildExit(Process child)
+    {
+        var deadline = DateTime.UtcNow + GrandchildSpawnTimeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            bool running;
+            try { Process.GetProcessById(child.Id).Dispose(); running = true; }
+            catch (ArgumentException) { running = false; }
+            if (!running)
+            {
+                Thread.Sleep(500);
+                return;
+            }
+            Thread.Sleep(50);
+        }
+        throw new TimeoutException("Test setup failed: the immediate child never exited.");
     }
 
     static string SafelyReadAllText(string path)

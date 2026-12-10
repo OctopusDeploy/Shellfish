@@ -25,9 +25,16 @@ class ShellfishProcess : IDisposable
     bool stdOutRedirected;
     bool stdErrRedirected;
 
-    InputState? inputState;
+    // Completed when the process itself exits (the Exited event fires).
+    readonly TaskCompletionSource<bool> exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    SemaphoreSlim? exitedEvent;
+    // Completed when the corresponding stream reaches EOF (the DataReceived event fires with null Data).
+    // A stream only reaches EOF when *every* process holding the write end of the pipe has closed it, which
+    // may be long after our immediate child has exited if it spawned something that inherited the handle.
+    readonly TaskCompletionSource<bool> stdOutEof = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly TaskCompletionSource<bool> stdErrEof = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    InputState? inputState;
 
     public ShellfishProcess(
         string executable,
@@ -81,9 +88,10 @@ class ShellfishProcess : IDisposable
         ConfigureStdIn(stdInSource);
     }
 
-    public void Start(CancellationToken cancellationToken = default)
+    public void Start()
     {
-        AttachProcessExitedEvent(cancellationToken);
+        process.EnableRaisingEvents = true;
+        process.Exited += (_, _) => exited.TrySetResult(true);
         process.Start();
 
         onCaptureProcess?.Invoke(process);
@@ -95,25 +103,24 @@ class ShellfishProcess : IDisposable
     {
         try
         {
-            exitedEvent?.Wait(cancellationToken);
+            if (!cancellationToken.CanBeCanceled)
+            {
+                // We can offload all the work to process.WaitForExit(), which waits for the process to exit, and for the
+                // StdErr and StdOut streams to flush.
+                // Note we CANNOT pass a timeout here as otherwise the WaitForExit implementation will not wait for the streams to flush
+                process.WaitForExit();
+                return;
+            }
 
-            // Either: exitedEvent is null.
-            // We can offload all the work to process.WaitForExit();
-            //
-            // Or: ExitEvent was signalled, but we still want to call process.WaitForExit; it waits for the StdErr and StdOut streams to flush.
-            // in a way that can we cannot easily do ourselves.  https://github.com/microsoft/referencesource/blob/51cf7850defa8a17d815b4700b67116e3fa283c2/System/services/monitoring/system/diagnosticts/Process.cs#L2453 
-            // It should return very quickly.
-            if (!cancellationToken.IsCancellationRequested) process.WaitForExit(); // note we CANNOT pass a timeout here as otherwise the WaitForExit implementation will not wait for the streams to flush
+            // The parameterless process.WaitForExit() cannot be cancelled. That matters most when the process exits but
+            // leaves something behind which holds our redirected pipes open: it would block until that other process exits too.
+            // Instead, we wait for the same things that process.WaitForExit() does, in a way that we can cancel.
+            // https://github.com/OctopusDeploy/Shellfish/issues/153
+            Task.WaitAll(new Task[] { exited.Task, stdOutEof.Task, stdErrEof.Task }, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            if (stdOutRedirected) process.CancelOutputRead();
-            if (stdErrRedirected) process.CancelErrorRead();
-
-            // The legacy ShellExecutor would unconditionally kill the process upon cancellation.
-            // We keep that default as it is the safest option for compatibility
-            TryKillProcessAndChildrenRecursively();
-
+            OnCancelled();
             if (commandOptions != ShellCommandOptions.DoNotThrowOnCancellation) throw;
         }
     }
@@ -122,24 +129,41 @@ class ShellfishProcess : IDisposable
     {
         try
         {
-            await (exitedEvent?.WaitAsync(cancellationToken) ?? Task.CompletedTask);
-
-            if (!cancellationToken.IsCancellationRequested)
-            {
-                await process.WaitForExitAsync(cancellationToken);
-            }
+            // Process.WaitForExitAsync only exists on net5+, and on netstandard2.0 there is no way to asynchronously wait
+            // for the output streams to flush other than tracking it ourselves, so we do the same thing for all frameworks.
+            await WaitAsync(Task.WhenAll(exited.Task, stdOutEof.Task, stdErrEof.Task), cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            if (stdOutRedirected) process.CancelOutputRead();
-            if (stdErrRedirected) process.CancelErrorRead();
-
-            // The legacy ShellExecutor would unconditionally kill the process upon cancellation.
-            // We keep that default as it is the safest option for compatibility
-            TryKillProcessAndChildrenRecursively();
-
+            OnCancelled();
             if (commandOptions != ShellCommandOptions.DoNotThrowOnCancellation) throw;
         }
+    }
+
+    void OnCancelled()
+    {
+        if (stdOutRedirected) process.CancelOutputRead();
+        if (stdErrRedirected) process.CancelErrorRead();
+
+        // The legacy ShellExecutor would unconditionally kill the process upon cancellation.
+        // We keep that default as it is the safest option for compatibility
+        TryKillProcessAndChildrenRecursively();
+    }
+
+    // Task.WaitAsync(CancellationToken) only exists on net6+
+    static async Task WaitAsync(Task task, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.CanBeCanceled && !task.IsCompleted)
+        {
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (cancellationToken.Register(() => cancelled.TrySetResult(true)))
+            {
+                var completed = await Task.WhenAny(task, cancelled.Task).ConfigureAwait(false);
+                if (completed != task) throw new OperationCanceledException(cancellationToken);
+            }
+        }
+
+        await task.ConfigureAwait(false);
     }
 
     public int SafelyGetExitCode()
@@ -187,12 +211,20 @@ class ShellfishProcess : IDisposable
 
     void ConfigureStdOut(IReadOnlyCollection<IOutputTarget>? targets)
     {
-        if (targets is not { Count: > 0 }) return;
+        if (targets is not { Count: > 0 })
+        {
+            stdOutEof.TrySetResult(true); // nothing to wait for
+            return;
+        }
 
         process.StartInfo.RedirectStandardOutput = true;
         process.OutputDataReceived += (_, e) =>
         {
-            if (e.Data is null) return; // don't pass nulls along to the targets, it's an edge case that happens when the process exits
+            if (e.Data is null) // don't pass nulls along to the targets, it signals EOF
+            {
+                stdOutEof.TrySetResult(true);
+                return;
+            }
 
             foreach (var target in targets) target.WriteLine(e.Data);
         };
@@ -201,12 +233,20 @@ class ShellfishProcess : IDisposable
 
     void ConfigureStdErr(IReadOnlyCollection<IOutputTarget>? targets)
     {
-        if (targets is not { Count: > 0 }) return;
+        if (targets is not { Count: > 0 })
+        {
+            stdErrEof.TrySetResult(true); // nothing to wait for
+            return;
+        }
 
         process.StartInfo.RedirectStandardError = true;
         process.ErrorDataReceived += (_, e) =>
         {
-            if (e.Data is null) return; // don't pass nulls along to the targets, it's an edge case that happens when the process exits
+            if (e.Data is null) // don't pass nulls along to the targets, it signals EOF
+            {
+                stdErrEof.TrySetResult(true);
+                return;
+            }
 
             foreach (var target in targets) target.WriteLine(e.Data);
         };
@@ -219,19 +259,6 @@ class ShellfishProcess : IDisposable
 
         process.StartInfo.RedirectStandardInput = true;
         inputState = new InputState(source);
-    }
-
-    void AttachProcessExitedEvent(CancellationToken cancellationToken)
-    {
-        // if the request isn't cancellable, we don't need to enable raising events or do any of this work
-        if (cancellationToken == CancellationToken.None) return;
-
-        exitedEvent = new SemaphoreSlim(0, 1);
-        process.EnableRaisingEvents = true;
-        process.Exited += (_, _) =>
-        {
-            exitedEvent.Release();
-        };
     }
 
     void TryKillProcessAndChildrenRecursively()
