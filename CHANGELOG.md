@@ -1,6 +1,8 @@
 # Changelog
 
-This file lists the notable changes in each version of Shellfish. Versions before 0.4 aren't listed.
+This file lists the changes to Shellfish's public API in each version, newest first. Bug fixes and internal changes aren't listed for versions before 0.4.
+
+Before 0.3, the patch number was a build number, so it isn't sequential. Each version below is the first release on NuGet that contains the change.
 
 ## 0.4
 
@@ -67,3 +69,109 @@ On Windows, cancelling still kills the process tree, and the exit code is still 
 ### Fixes
 
 - If a standard output or standard error target threw an exception, the exception could crash your whole app, because Shellfish calls targets on a background thread. Shellfish now ignores the exception and keeps passing output to the other targets.
+
+## 0.3.3106
+
+Released November 18, 2026.
+
+### Breaking changes
+
+- Removed the `net8.0` target. Shellfish now targets `netstandard2.0` and `net10.0`, so apps on .NET 8 and .NET 9 use the `netstandard2.0` build.
+
+## 0.2.3062
+
+Released October 9, 2026.
+
+### New features
+
+- Added a `net10.0` target, alongside `netstandard2.0` and `net8.0`.
+
+## 0.2.2778
+
+Released January 21, 2026.
+
+### New features
+
+- Added `ShellCommand.CaptureProcess`, which gives you the underlying `System.Diagnostics.Process` as soon as it starts.
+
+## 0.2.2411
+
+Released February 14, 2025.
+
+### New features
+
+- Added `ShellCommand.ToString()`, which describes the command with a placeholder in place of its arguments, so it's safe to log. `ShellCommand.ToString(bool includeArguments)` can include the real arguments.
+
+## 0.2.2293
+
+Released January 20, 2025.
+
+### Breaking changes
+
+- When you cancel `ShellCommand.Execute` or `ShellCommand.ExecuteAsync`, they now throw an `OperationCanceledException`. Previously, they returned a result.
+
+### New features
+
+- Added `ShellCommand.WithOptions` and `ShellCommandOptions`. Use `ShellCommandOptions.DoNotThrowOnCancellation` to return a result when you cancel, as before.
+
+## 0.2.2130
+
+Released November 28, 2024.
+
+### Breaking changes
+
+- Removed `IInputSource`, `IInputSourceObserver`, `InputQueue`, and `ShellCommand.WithStdInSource(IInputSource)` from the public API while the design of standard input support settles. `WithStdInSource(string)` is still available.
+
+## 0.2.2118
+
+Released November 27, 2024.
+
+### New features
+
+- Added standard input support. `WithStdInSource(string)` writes a line to the program's standard input.
+- Added `IInputSource`, `IInputSourceObserver`, `InputQueue`, and `ShellCommand.WithStdInSource(IInputSource)` for custom input sources.
+
+## 0.2.2076
+
+Released November 20, 2024.
+
+### New features
+
+- Added `ShellCommand`, a fluent API for running programs. It has `WithArguments`, `WithWorkingDirectory`, `WithEnvironmentVariables`, `WithCredentials`, `WithOutputEncoding`, `WithStdOutTarget`, `WithStdErrTarget`, `Execute`, and `ExecuteAsync`.
+- Added `IOutputTarget`, plus extension methods to use a `StringBuilder` or an `Action<string>` as an output target.
+- Added `ShellCommandResult`, which holds the exit code.
+- Added a `net8.0` target, alongside `netstandard2.0`.
+
+### Changes
+
+- Updated dependencies to System.Management 8.0.0, System.DirectoryServices.AccountManagement 8.0.1, and System.Security.AccessControl 6.0.1.
+
+## 0.2.748
+
+Released July 13, 2022.
+
+### Breaking changes
+
+- Removed the `net462`, `netcoreapp3.1`, and `net5.0` targets. Shellfish now only targets `netstandard2.0`.
+
+### Changes
+
+- Updated dependencies to System.Management 6.0.0, System.DirectoryServices.AccountManagement 6.0.0, System.Security.AccessControl 6.0.0, and Microsoft.Win32.Registry 5.0.0.
+
+## 0.2.606
+
+Released April 14, 2022.
+
+### Breaking changes
+
+- Raised the .NET Framework target from `net452` to `net462`.
+
+## 0.2.582
+
+Released February 24, 2022.
+
+This is the first public release. It contains:
+
+- `ShellExecutor.ExecuteCommand`, which runs a program and waits for it to exit, and `ShellExecutor.ExecuteCommandWithoutWaiting`
+- `ShellExecutionException`
+- Targets for `net452`, `netstandard2.0`, `netcoreapp3.1`, and `net5.0`
