@@ -20,7 +20,6 @@ namespace Tests;
 public class ShellCommandFixture
 {
     // ReSharper disable InconsistentNaming
-    const int SIG_TERM = 143;
     const int SIG_KILL = 137;
 
     static readonly string Command = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "cmd.exe" : "bash";
@@ -142,7 +141,7 @@ public class ShellCommandFixture
         }
         else
         {
-            exitCode.Should().BeOneOf(SIG_KILL, SIG_TERM, 0, -1);
+            exitCode.Should().Be(SIG_KILL, "the process should have been killed");
         }
 
         process?.Should().NotBeNull();

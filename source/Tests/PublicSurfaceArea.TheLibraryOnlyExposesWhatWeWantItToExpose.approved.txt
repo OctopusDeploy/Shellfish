@@ -3,6 +3,10 @@ Octopus.Shellfish.ShellCommandExtensionMethods.WithStdOutTarget
 Octopus.Shellfish.ShellCommandExtensionMethods.WithStdErrTarget
 Octopus.Shellfish.ShellCommandExtensionMethods.WithStdOutTarget
 Octopus.Shellfish.ShellCommandExtensionMethods.WithStdErrTarget
+Octopus.Shellfish.CancellationMode.value__
+Octopus.Shellfish.CancellationMode.KillProcessTree
+Octopus.Shellfish.CancellationMode.KillProcess
+Octopus.Shellfish.CancellationMode.LeaveProcessRunning
 Octopus.Shellfish.IOutputTarget.WriteLine
 Octopus.Shellfish.ShellCommand.CaptureProcess
 Octopus.Shellfish.ShellCommand.WithWorkingDirectory
@@ -14,6 +18,7 @@ Octopus.Shellfish.ShellCommand.WithOutputEncoding
 Octopus.Shellfish.ShellCommand.WithStdOutTarget
 Octopus.Shellfish.ShellCommand.WithStdErrTarget
 Octopus.Shellfish.ShellCommand.WithOptions
+Octopus.Shellfish.ShellCommand.WithCancellationMode
 Octopus.Shellfish.ShellCommand.Execute
 Octopus.Shellfish.ShellCommand.ExecuteAsync
 Octopus.Shellfish.ShellCommand.ToString
@@ -22,7 +27,3 @@ Octopus.Shellfish.ShellCommandOptions.value__
 Octopus.Shellfish.ShellCommandOptions.None
 Octopus.Shellfish.ShellCommandOptions.DoNotThrowOnCancellation
 Octopus.Shellfish.ShellCommandResult.ExitCode
-Octopus.Shellfish.ShellExecutionException.Errors
-Octopus.Shellfish.ShellExecutionException.Message
-Octopus.Shellfish.ShellExecutor.ExecuteCommand
-Octopus.Shellfish.ShellExecutor.ExecuteCommandWithoutWaiting

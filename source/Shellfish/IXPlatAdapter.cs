@@ -2,14 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net;
-using System.Text;
 
 namespace Octopus.Shellfish
 {
     interface IXPlatAdapter
     {
         void ConfigureStartInfoForUser(ProcessStartInfo startInfo, NetworkCredential runAs, IReadOnlyDictionary<string, string>? customEnvironmentVariables);
-        void TryKillProcessAndChildrenRecursively(Process process);
-        Encoding GetOemEncoding();
+
+#if !NET
+        // On .NET we use Process.Kill(entireProcessTree: true), which works on all platforms.
+        // .NET Framework has no equivalent, so we need a platform-specific implementation.
+        void KillProcessTree(Process process);
+#endif
     }
 }

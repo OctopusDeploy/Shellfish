@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace Octopus.Shellfish;
 
@@ -10,10 +10,11 @@ public enum ShellCommandOptions
     None = 0,
     
     /// <summary>
-    /// By default, if the CancellationToken is cancelled, the running process will be killed, and an OperationCanceledException
-    /// will be thrown, like the vast majority of other .NET code.
-    /// However, the legacy ShellExecutor API would swallow OperationCanceledException exceptions on cancellation, so this
-    /// option exists to preserve that behaviour where necessary.
+    /// By default, if the CancellationToken is cancelled, an OperationCanceledException will be thrown, like the vast majority
+    /// of other .NET code. With this option, Execute and ExecuteAsync instead return normally after cancellation.
+    /// The exit code will be that of the killed process, or -1 if the process has not exited (for example with
+    /// <see cref="CancellationMode.LeaveProcessRunning"/>).
+    /// What happens to the process itself is controlled by <see cref="CancellationMode"/>.
     /// </summary>
-    DoNotThrowOnCancellation,
+    DoNotThrowOnCancellation = 0x1,
 }

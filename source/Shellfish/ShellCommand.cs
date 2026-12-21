@@ -22,6 +22,7 @@ public class ShellCommand
     NetworkCredential? windowsCredential;
     Encoding? outputEncoding;
     ShellCommandOptions commandOptions;
+    CancellationMode cancellationMode;
     Action<Process>? onCaptureProcess;
 
     List<IOutputTarget>? stdOutTargets;
@@ -158,6 +159,18 @@ public class ShellCommand
     }
 
     /// <summary>
+    /// Controls what happens to the launched process if the CancellationToken passed to Execute or ExecuteAsync is cancelled
+    /// while the process is still running. The default is <see cref="CancellationMode.KillProcessTree"/>.
+    /// </summary>
+    public ShellCommand WithCancellationMode(CancellationMode mode)
+    {
+        if (mode is not (CancellationMode.KillProcessTree or CancellationMode.KillProcess or CancellationMode.LeaveProcessRunning))
+            throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown cancellation mode");
+        cancellationMode = mode;
+        return this;
+    }
+
+    /// <summary>
     /// Launches the process and synchronously waits for it to exit.
     /// </summary>
     public ShellCommandResult Execute(CancellationToken cancellationToken = default)
@@ -169,6 +182,7 @@ public class ShellCommand
             environmentVariables,
             windowsCredential,
             commandOptions,
+            cancellationMode,
             onCaptureProcess,
             outputEncoding,
             stdOutTargets,
@@ -193,6 +207,7 @@ public class ShellCommand
             environmentVariables,
             windowsCredential,
             commandOptions,
+            cancellationMode,
             onCaptureProcess,
             outputEncoding,
             stdOutTargets,

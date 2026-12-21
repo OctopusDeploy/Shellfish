@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Reflection;
 using Assent;
@@ -12,7 +12,7 @@ namespace Tests
         [Fact]
         public void TheLibraryOnlyExposesWhatWeWantItToExpose()
         {
-            var assembly = typeof(ShellExecutor).Assembly;
+            var assembly = typeof(ShellCommand).Assembly;
             var publicMembers =
                 from t in assembly.GetExportedTypes()
                 from m in t.GetMembers(BindingFlags.Public | BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Instance)
