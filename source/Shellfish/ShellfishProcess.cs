@@ -294,7 +294,7 @@ class ShellfishProcess : IDisposable
                 return;
             }
 
-            foreach (var target in targets) target.WriteLine(e.Data);
+            WriteToTargets(targets, e.Data);
         };
         stdOutRedirected = true;
     }
@@ -316,9 +316,27 @@ class ShellfishProcess : IDisposable
                 return;
             }
 
-            foreach (var target in targets) target.WriteLine(e.Data);
+            WriteToTargets(targets, e.Data);
         };
         stdErrRedirected = true;
+    }
+
+    static void WriteToTargets(IReadOnlyCollection<IOutputTarget> targets, string line)
+    {
+        foreach (var target in targets)
+        {
+            try
+            {
+                target.WriteLine(line);
+            }
+            catch
+            {
+                // Output callbacks run on a threadpool thread inside Process's stream reader. An exception escaping from here
+                // would be rethrown on the threadpool and take down the whole process, and would also stop us reading the
+                // stream. There is nothing we could reasonably do with the exception, so we swallow it and carry on, so that
+                // one failing target doesn't stop the others (or later lines) from being written.
+            }
+        }
     }
 
     void ConfigureStdIn(IInputSource? source)
