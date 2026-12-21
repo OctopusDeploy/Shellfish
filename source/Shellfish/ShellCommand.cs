@@ -109,8 +109,8 @@ public class ShellCommand
     /// can't handle automatically
     /// </summary>
     /// <remarks>
-    /// The old ShellExecutor API would always set the Output Encoding on windows to the "OEM" encoding using
-    /// XPlatAdapter.GetOemEncoding() to determine what that was.
+    /// Shellfish's legacy ShellExecutor API (removed in 0.4) always set the output encoding on Windows to the
+    /// system's "OEM" code page.
     ///
     /// This traces back to an old bug (in powershell, possibly?), which I could not reproduce on a modern Windows 11 system.
     /// As it does not appear to be required anymore, we no longer set the OEM encoding by default, but this lets you set it manually, should you have some other reason.
