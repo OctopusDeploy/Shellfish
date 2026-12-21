@@ -6,7 +6,7 @@ Octopus.Shellfish.ShellCommandExtensionMethods.WithStdErrTarget
 Octopus.Shellfish.CancellationMode.value__
 Octopus.Shellfish.CancellationMode.KillProcessTree
 Octopus.Shellfish.CancellationMode.KillProcess
-Octopus.Shellfish.CancellationMode.LeaveProcessRunning
+Octopus.Shellfish.CancellationMode.Abandon
 Octopus.Shellfish.IOutputTarget.WriteLine
 Octopus.Shellfish.ShellCommand.CaptureProcess
 Octopus.Shellfish.ShellCommand.WithWorkingDirectory

@@ -164,7 +164,7 @@ public class ShellCommand
     /// </summary>
     public ShellCommand WithCancellationMode(CancellationMode mode)
     {
-        if (mode is not (CancellationMode.KillProcessTree or CancellationMode.KillProcess or CancellationMode.LeaveProcessRunning))
+        if (mode is not (CancellationMode.KillProcessTree or CancellationMode.KillProcess or CancellationMode.Abandon))
             throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown cancellation mode");
         cancellationMode = mode;
         return this;

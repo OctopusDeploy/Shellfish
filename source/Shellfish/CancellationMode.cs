@@ -19,7 +19,13 @@ public enum CancellationMode
     KillProcess = 1,
     
     /// <summary>
-    /// Shellfish will leave the process running upon cancellation, it is up to the process to exit on its own.
+    /// Shellfish abandons the process. It does not kill the process, or otherwise ask it to shut down, so the process
+    /// may keep running indefinitely.
     /// </summary>
-    LeaveProcessRunning = 2,
+    /// <remarks>
+    /// Shellfish still closes its end of any redirected standard output and standard error pipes. This can cause the
+    /// process to exit with a broken pipe error the next time it tries to write anything. Shellfish also closes the
+    /// process's standard input, if you redirected it.
+    /// </remarks>
+    Abandon = 2,
 }

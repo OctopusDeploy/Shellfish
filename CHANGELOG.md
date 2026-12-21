@@ -64,11 +64,13 @@ On Windows, cancelling still kills the process tree, and the exit code is still 
 - `ShellCommand.WithCancellationMode` lets you choose what happens to the program when you cancel. The options are:
   - `CancellationMode.KillProcessTree` (the default) kills the program and any child processes it started.
   - `CancellationMode.KillProcess` kills only the program.
-  - `CancellationMode.LeaveProcessRunning` doesn't kill anything. With `ShellCommandOptions.DoNotThrowOnCancellation`, the exit code is -1, because the program hasn't exited.
+  - `CancellationMode.Abandon` doesn't kill the program or ask it to stop, so it may keep running indefinitely. Shellfish still closes the program's output pipes, so the program may fail with a broken pipe error the next time it writes output. With `ShellCommandOptions.DoNotThrowOnCancellation`, the exit code is -1, because the program hasn't exited.
+- The `net8.0` build is now marked as AOT compatible, so you can use Shellfish in apps published with Native AOT or trimming.
 
 ### Fixes
 
 - If a standard output or standard error target threw an exception, the exception could crash your whole app, because Shellfish calls targets on a background thread. Shellfish now ignores the exception and keeps passing output to the other targets.
+- With `ShellCommandOptions.DoNotThrowOnCancellation`, if the program hadn't exited by the time Shellfish returned, you got an `InvalidOperationException` instead of an exit code of -1 on .NET Framework with a language other than English. Shellfish now returns -1 on every language.
 
 ## 0.3.3106
 

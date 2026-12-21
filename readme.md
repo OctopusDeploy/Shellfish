@@ -64,7 +64,7 @@ If you cancel the `CancellationToken` while the program is running, Shellfish ki
 
 You can change both parts of that:
 
-- `WithCancellationMode` controls what happens to the program. Use `CancellationMode.KillProcess` to kill only the program itself, or `CancellationMode.LeaveProcessRunning` to leave it running.
+- `WithCancellationMode` controls what happens to the program. Use `CancellationMode.KillProcess` to kill only the program itself, or `CancellationMode.Abandon` to leave it running. When Shellfish abandons a program, it still closes the program's output pipes, so the program may fail the next time it writes output.
 - `WithOptions(ShellCommandOptions.DoNotThrowOnCancellation)` returns a result instead of throwing. The exit code is that of the killed program, or -1 if it's still running.
 
 ## Changes and releases

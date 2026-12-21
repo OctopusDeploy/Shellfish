@@ -63,10 +63,10 @@ public class ShellCommandFixture_CancellationMode
     }
 
     [Theory, InlineData(SyncBehaviour.Sync), InlineData(SyncBehaviour.Async)]
-    public async Task LeaveProcessRunning_ShouldNotKillAnything(SyncBehaviour behaviour)
+    public async Task Abandon_ShouldNotKillAnything(SyncBehaviour behaviour)
     {
         using var scenario = new ParentAndChildScenario();
-        var command = scenario.CreateCommand().WithCancellationMode(CancellationMode.LeaveProcessRunning);
+        var command = scenario.CreateCommand().WithCancellationMode(CancellationMode.Abandon);
 
         await scenario.ExecuteAndCancel(command, behaviour, expectThrow: true);
 
@@ -75,11 +75,11 @@ public class ShellCommandFixture_CancellationMode
     }
 
     [Theory, InlineData(SyncBehaviour.Sync), InlineData(SyncBehaviour.Async)]
-    public async Task LeaveProcessRunning_DoNotThrowOnCancellation_ShouldReturnImmediatelyWithNoExitCode(SyncBehaviour behaviour)
+    public async Task Abandon_DoNotThrowOnCancellation_ShouldReturnImmediatelyWithNoExitCode(SyncBehaviour behaviour)
     {
         using var scenario = new ParentAndChildScenario();
         var command = scenario.CreateCommand()
-            .WithCancellationMode(CancellationMode.LeaveProcessRunning)
+            .WithCancellationMode(CancellationMode.Abandon)
             .WithOptions(ShellCommandOptions.DoNotThrowOnCancellation);
 
         var sw = Stopwatch.StartNew();

@@ -13,6 +13,11 @@
     <TargetFrameworks>net472;net8.0</TargetFrameworks>
   </PropertyGroup>
 
+  <!-- Turns on the AOT, trim, and single-file analyzers, and marks the package as AOT compatible. -->
+  <PropertyGroup Condition=" '$(TargetFrameworkIdentifier)' == '.NETCoreApp' ">
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
   <!-- On .NET Framework, killing a process tree uses a WMI walk. On .NET we use Process.Kill(entireProcessTree: true) instead. -->
   <ItemGroup Condition=" '$(TargetFrameworkIdentifier)' == '.NETFramework' ">
     <Reference Include="System.Management" />

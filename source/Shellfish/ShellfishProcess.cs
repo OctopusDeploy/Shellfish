@@ -152,7 +152,7 @@ class ShellfishProcess : IDisposable
         if (stdOutRedirected) process.CancelOutputRead();
         if (stdErrRedirected) process.CancelErrorRead();
 
-        if (cancellationMode == CancellationMode.LeaveProcessRunning) return;
+        if (cancellationMode == CancellationMode.Abandon) return;
 
         Kill();
 
@@ -235,14 +235,14 @@ class ShellfishProcess : IDisposable
     {
         try
         {
-            return process.ExitCode;
+            // If we were cancelled, the process may still be running: we left it running on purpose, or it hasn't
+            // finished dying yet. There's no exit code to give back in that case.
+            return process.HasExited ? process.ExitCode : -1;
         }
-        catch (InvalidOperationException ex)
-            when (ex.Message is "No process is associated with this object."
-                      or "Process was not started by this object, so requested information cannot be determined."
-                      // we were cancelled and asked it to stop, but it has not done so yet
-                      or "Process must exit before requested information can be determined.")
+        catch (InvalidOperationException)
         {
+            // Only thrown when there is no process associated with this object. We match on the type and not the
+            // message, because .NET Framework localizes exception messages.
             return -1;
         }
     }
