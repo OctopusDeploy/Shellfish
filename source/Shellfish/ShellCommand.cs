@@ -175,7 +175,7 @@ public class ShellCommand
             stdErrTargets,
             stdInSource);
 
-        process.Start(cancellationToken);
+        process.Start();
         process.WaitForExit(cancellationToken);
 
         return new ShellCommandResult(process.SafelyGetExitCode());
@@ -199,7 +199,7 @@ public class ShellCommand
             stdErrTargets,
             stdInSource);
 
-        process.Start(cancellationToken);
+        process.Start();
         await process.WaitForExitAsync(cancellationToken);
 
         return new ShellCommandResult(process.SafelyGetExitCode());
