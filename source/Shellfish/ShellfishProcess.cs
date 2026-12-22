@@ -18,10 +18,13 @@ class ShellfishProcess : IDisposable
         ? new WindowsAdapter()
         : new NixAdapter();
 
+    // With DoNotThrowOnCancellation we return the exit code of the killed process. Killing is asynchronous, so we
+    // wait up to this long for the process to actually exit.
     static readonly TimeSpan WaitForExitAfterKill = TimeSpan.FromSeconds(5);
 
     readonly Process process = new();
     readonly ShellCommandOptions? commandOptions;
+    readonly CancellationMode cancellationMode;
     readonly Action<Process>? onCaptureProcess;
 
     bool stdOutRedirected;
@@ -45,6 +48,7 @@ class ShellfishProcess : IDisposable
         IReadOnlyDictionary<string, string>? environmentVariables,
         NetworkCredential? credential,
         ShellCommandOptions? commandOptions,
+        CancellationMode cancellationMode,
         Action<Process>? onCaptureProcess,
         Encoding? outputEncoding,
         IReadOnlyCollection<IOutputTarget>? stdOutTargets,
@@ -52,6 +56,7 @@ class ShellfishProcess : IDisposable
         IInputSource? stdInSource)
     {
         this.commandOptions = commandOptions;
+        this.cancellationMode = cancellationMode;
         this.onCaptureProcess = onCaptureProcess;
         process.StartInfo.FileName = executable;
 
@@ -131,7 +136,7 @@ class ShellfishProcess : IDisposable
     {
         try
         {
-            // Process.WaitForExitAsync only exists on net5+, and on netstandard2.0 there is no way to asynchronously wait
+            // Process.WaitForExitAsync only exists on net5+, and on .NET Framework there is no way to asynchronously wait
             // for the output streams to flush other than tracking it ourselves, so we do the same thing for all frameworks.
             await WaitAsync(Task.WhenAll(exited.Task, stdOutEof.Task, stdErrEof.Task), cancellationToken).ConfigureAwait(false);
         }
@@ -147,24 +152,66 @@ class ShellfishProcess : IDisposable
         if (stdOutRedirected) process.CancelOutputRead();
         if (stdErrRedirected) process.CancelErrorRead();
 
-        // The legacy ShellExecutor would unconditionally kill the process upon cancellation.
-        // We keep that default as it is the safest option for compatibility
-        TryKillProcessAndChildrenRecursively();
+        if (cancellationMode == CancellationMode.Abandon) return;
+
+        Kill();
 
         if (commandOptions == ShellCommandOptions.DoNotThrowOnCancellation)
         {
-            // We are about to return an exit code rather than throw, but the kill is asynchronous (on Linux and macOS it
-            // is `kill -TERM`), so the process may not have exited yet, in which case there is no exit code to read.
-            // Give it a moment. The timed overload of WaitForExit does not wait for the output streams, so anything
-            // else holding our redirected pipes open cannot block this.
-            try
-            {
-                process.WaitForExit((int)WaitForExitAfterKill.TotalMilliseconds);
-            }
-            catch (InvalidOperationException)
-            {
-                // The kill path may have already closed the process
-            }
+            // We are about to return an exit code rather than throw, but killing is asynchronous, so the process may not
+            // have exited yet, in which case there is no exit code to read. Give it a moment. The timed overload of
+            // WaitForExit does not wait for the output streams, so anything else holding our redirected pipes open
+            // cannot block this.
+            process.WaitForExit((int)WaitForExitAfterKill.TotalMilliseconds);
+        }
+    }
+
+    void Kill()
+    {
+        switch (cancellationMode)
+        {
+            case CancellationMode.KillProcess:
+                TryKillProcess();
+                break;
+
+            case CancellationMode.KillProcessTree:
+                try
+                {
+#if NET
+                    process.Kill(entireProcessTree: true);
+#else
+                    XPlatAdapter.KillProcessTree(process);
+#endif
+                }
+                catch (NotSupportedException)
+                {
+                    // KillProcessTree isn't supported on this platform (the .NET Framework build of Shellfish on Mono).
+                    // We still kill the process itself, but let the caller know their requested mode couldn't be honoured.
+                    TryKillProcess();
+                    throw;
+                }
+                catch (Exception)
+                {
+                    // Killing the tree failed part-way through (e.g. a child that we don't have permission to kill, or
+                    // a WMI failure). Make sure we at least kill the process itself.
+                    TryKillProcess();
+                }
+                break;
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(cancellationMode), cancellationMode, "Unknown cancellation mode");
+        }
+    }
+
+    void TryKillProcess()
+    {
+        try
+        {
+            process.Kill();
+        }
+        catch (Exception)
+        {
+            // Best effort: we may not have permission to kill it, or (on .NET Framework) it may have already exited.
         }
     }
 
@@ -188,14 +235,14 @@ class ShellfishProcess : IDisposable
     {
         try
         {
-            return process.ExitCode;
+            // If we were cancelled, the process may still be running: we left it running on purpose, or it hasn't
+            // finished dying yet. There's no exit code to give back in that case.
+            return process.HasExited ? process.ExitCode : -1;
         }
-        catch (InvalidOperationException ex)
-            when (ex.Message is "No process is associated with this object."
-                      or "Process was not started by this object, so requested information cannot be determined."
-                      // we were cancelled and asked it to stop, but it has not done so yet
-                      or "Process must exit before requested information can be determined.")
+        catch (InvalidOperationException)
         {
+            // Only thrown when there is no process associated with this object. We match on the type and not the
+            // message, because .NET Framework localizes exception messages.
             return -1;
         }
     }
@@ -217,7 +264,7 @@ class ShellfishProcess : IDisposable
                 process.StartInfo.Arguments = s.Value;
                 break;
             case ShellCommandArguments.ArgumentListType { Values.Length: > 0 } l:
-#if NET5_0_OR_GREATER
+#if NET
             // Prefer ArgumentList if we're on net5.0 or greater. Our polyfill should have the same behaviour, but
             // If we stick with the CLR we will pick up optimizations and bugfixes going forward           
             foreach (var arg in l.Values) process.StartInfo.ArgumentList.Add(arg);
@@ -247,7 +294,7 @@ class ShellfishProcess : IDisposable
                 return;
             }
 
-            foreach (var target in targets) target.WriteLine(e.Data);
+            WriteToTargets(targets, e.Data);
         };
         stdOutRedirected = true;
     }
@@ -269,9 +316,27 @@ class ShellfishProcess : IDisposable
                 return;
             }
 
-            foreach (var target in targets) target.WriteLine(e.Data);
+            WriteToTargets(targets, e.Data);
         };
         stdErrRedirected = true;
+    }
+
+    static void WriteToTargets(IReadOnlyCollection<IOutputTarget> targets, string line)
+    {
+        foreach (var target in targets)
+        {
+            try
+            {
+                target.WriteLine(line);
+            }
+            catch
+            {
+                // Output callbacks run on a threadpool thread inside Process's stream reader. An exception escaping from here
+                // would be rethrown on the threadpool and take down the whole process, and would also stop us reading the
+                // stream. There is nothing we could reasonably do with the exception, so we swallow it and carry on, so that
+                // one failing target doesn't stop the others (or later lines) from being written.
+            }
+        }
     }
 
     void ConfigureStdIn(IInputSource? source)
@@ -280,25 +345,6 @@ class ShellfishProcess : IDisposable
 
         process.StartInfo.RedirectStandardInput = true;
         inputState = new InputState(source);
-    }
-
-    void TryKillProcessAndChildrenRecursively()
-    {
-        try
-        {
-            XPlatAdapter.TryKillProcessAndChildrenRecursively(process);
-        }
-        catch (Exception)
-        {
-            try
-            {
-                process.Kill();
-            }
-            catch (Exception)
-            {
-                // ignored
-            }
-        }
     }
 
     public void Dispose()

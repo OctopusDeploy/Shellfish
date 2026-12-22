@@ -20,7 +20,6 @@ namespace Tests;
 public class ShellCommandFixture
 {
     // ReSharper disable InconsistentNaming
-    const int SIG_TERM = 143;
     const int SIG_KILL = 137;
 
     static readonly string Command = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "cmd.exe" : "bash";
@@ -142,7 +141,7 @@ public class ShellCommandFixture
         }
         else
         {
-            exitCode.Should().BeOneOf(SIG_KILL, SIG_TERM, 0, -1);
+            exitCode.Should().Be(SIG_KILL, "the process should have been killed");
         }
 
         process?.Should().NotBeNull();
@@ -261,6 +260,54 @@ public class ShellCommandFixture
         outMessages.Should().Equal("FirstHook:hello", "SecondHook:hello", "FirstHook:goodbye", "SecondHook:goodbye");
         outStringBuilder.ToString().Should().Be("hello" + Environment.NewLine + "goodbye" + Environment.NewLine);
         outStringBuilder2.ToString().Should().Be("hello" + Environment.NewLine + "goodbye" + Environment.NewLine);
+    }
+
+    [Theory, InlineData(SyncBehaviour.Sync), InlineData(SyncBehaviour.Async)]
+    public async Task ThrowingStdOutTarget_ShouldNotStopOtherTargetsOrTheProcess(SyncBehaviour behaviour)
+    {
+        var throwingTargetCalls = 0;
+        var outMessages = new List<string>();
+
+        var executor = new ShellCommand(Command)
+            .WithArguments($"{CommandParam} \"echo hello&& echo goodbye\"")
+            .WithStdOutTarget(_ =>
+            {
+                Interlocked.Increment(ref throwingTargetCalls);
+                throw new InvalidOperationException("this target is broken");
+            })
+            .WithStdOutTarget(line =>
+            {
+                if (!string.IsNullOrWhiteSpace(line)) outMessages.Add(line);
+            });
+
+        var result = behaviour == SyncBehaviour.Async
+            ? await executor.ExecuteAsync(CancellationToken)
+            : executor.Execute(CancellationToken);
+
+        result.ExitCode.Should().Be(0, "the process should have run to completion");
+        throwingTargetCalls.Should().BeGreaterOrEqualTo(2, "the throwing target should keep being called for later lines");
+        outMessages.Should().Equal(["hello", "goodbye"], "a target that throws should not stop other targets receiving output");
+    }
+
+    [Theory, InlineData(SyncBehaviour.Sync), InlineData(SyncBehaviour.Async)]
+    public async Task ThrowingStdErrTarget_ShouldNotStopOtherTargetsOrTheProcess(SyncBehaviour behaviour)
+    {
+        var errMessages = new List<string>();
+
+        var executor = new ShellCommand(Command)
+            .WithArguments($"{CommandParam} \"echo first 1>&2&& echo second 1>&2\"")
+            .WithStdErrTarget(_ => throw new InvalidOperationException("this target is broken"))
+            .WithStdErrTarget(line =>
+            {
+                if (!string.IsNullOrWhiteSpace(line)) errMessages.Add(line.Trim());
+            });
+
+        var result = behaviour == SyncBehaviour.Async
+            ? await executor.ExecuteAsync(CancellationToken)
+            : executor.Execute(CancellationToken);
+
+        result.ExitCode.Should().Be(0, "the process should have run to completion");
+        errMessages.Should().Equal(["first", "second"], "a target that throws should not stop other targets receiving output");
     }
 
     [Theory, InlineData(SyncBehaviour.Sync), InlineData(SyncBehaviour.Async)]

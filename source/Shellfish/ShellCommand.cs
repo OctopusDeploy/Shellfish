@@ -22,6 +22,7 @@ public class ShellCommand
     NetworkCredential? windowsCredential;
     Encoding? outputEncoding;
     ShellCommandOptions commandOptions;
+    CancellationMode cancellationMode;
     Action<Process>? onCaptureProcess;
 
     List<IOutputTarget>? stdOutTargets;
@@ -108,8 +109,8 @@ public class ShellCommand
     /// can't handle automatically
     /// </summary>
     /// <remarks>
-    /// The old ShellExecutor API would always set the Output Encoding on windows to the "OEM" encoding using
-    /// XPlatAdapter.GetOemEncoding() to determine what that was.
+    /// Shellfish's legacy ShellExecutor API (removed in 0.4) always set the output encoding on Windows to the
+    /// system's "OEM" code page.
     ///
     /// This traces back to an old bug (in powershell, possibly?), which I could not reproduce on a modern Windows 11 system.
     /// As it does not appear to be required anymore, we no longer set the OEM encoding by default, but this lets you set it manually, should you have some other reason.
@@ -158,6 +159,18 @@ public class ShellCommand
     }
 
     /// <summary>
+    /// Controls what happens to the launched process if the CancellationToken passed to Execute or ExecuteAsync is cancelled
+    /// while the process is still running. The default is <see cref="CancellationMode.KillProcessTree"/>.
+    /// </summary>
+    public ShellCommand WithCancellationMode(CancellationMode mode)
+    {
+        if (mode is not (CancellationMode.KillProcessTree or CancellationMode.KillProcess or CancellationMode.Abandon))
+            throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown cancellation mode");
+        cancellationMode = mode;
+        return this;
+    }
+
+    /// <summary>
     /// Launches the process and synchronously waits for it to exit.
     /// </summary>
     public ShellCommandResult Execute(CancellationToken cancellationToken = default)
@@ -169,6 +182,7 @@ public class ShellCommand
             environmentVariables,
             windowsCredential,
             commandOptions,
+            cancellationMode,
             onCaptureProcess,
             outputEncoding,
             stdOutTargets,
@@ -193,6 +207,7 @@ public class ShellCommand
             environmentVariables,
             windowsCredential,
             commandOptions,
+            cancellationMode,
             onCaptureProcess,
             outputEncoding,
             stdOutTargets,

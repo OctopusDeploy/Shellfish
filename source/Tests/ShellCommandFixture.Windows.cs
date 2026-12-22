@@ -19,7 +19,7 @@ namespace Tests;
 [SupportedOSPlatform("Windows")]
 public class ShellCommandFixtureWindows(WindowsUserClassFixture fx) : IClassFixture<WindowsUserClassFixture>
 {
-#if NET5_0_OR_GREATER
+#if NET
     static ShellCommandFixtureWindows()
     {
         // Our "WithOutputEncoding" test fails on .NET Core without this
