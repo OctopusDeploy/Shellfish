@@ -169,6 +169,42 @@ public class ShellCommandFixtureWindows(WindowsUserClassFixture fx) : IClassFixt
     }
 
     [WindowsTheory, InlineData(SyncBehaviour.Sync), InlineData(SyncBehaviour.Async)]
+    public async Task RunningAsDifferentUser_ShouldNotLeakCustomEnvironmentVariablesIntoLaterCommands(SyncBehaviour behaviour)
+    {
+        var secret = Guid.NewGuid().ToString("N");
+
+        var firstStdOut = await Run(new Dictionary<string, string> { { "shellfishsecret", secret } });
+        firstStdOut.Should().Contain(secret);
+
+        // Note: must set some custom variable here so the cached environment variables path gets used
+        var secondStdOut = await Run(new Dictionary<string, string> { { "shellfishother", "othervalue" } });
+        secondStdOut.Should().Contain("othervalue");
+        secondStdOut.Should().NotContain(secret, "env vars from an earlier command should not leak into a later command run as the same user");
+
+        async Task<string> Run(Dictionary<string, string> environmentVariables)
+        {
+            var stdOut = new StringBuilder();
+            var stdErr = new StringBuilder();
+
+            var executor = new ShellCommand("cmd.exe")
+                .WithArguments($"/c \"echo {EchoEnvironmentVariable("shellfishsecret")} {EchoEnvironmentVariable("shellfishother")}\"")
+                .WithCredentials(user.GetCredential())
+                .WithWorkingDirectory(commonAppDataPath)
+                .WithEnvironmentVariables(environmentVariables)
+                .WithStdOutTarget(stdOut)
+                .WithStdErrTarget(stdErr);
+
+            var result = behaviour == SyncBehaviour.Async
+                ? await executor.ExecuteAsync(CancellationToken)
+                : executor.Execute(CancellationToken);
+
+            result.ExitCode.Should().Be(0, "the process should have run to completion");
+            stdErr.ToString().Should().BeEmpty("no messages should be written to stderr");
+            return stdOut.ToString();
+        }
+    }
+
+    [WindowsTheory, InlineData(SyncBehaviour.Sync), InlineData(SyncBehaviour.Async)]
     public async Task RunningAsDifferentUser_ShouldWorkLotsOfTimes(SyncBehaviour behaviour)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(240));

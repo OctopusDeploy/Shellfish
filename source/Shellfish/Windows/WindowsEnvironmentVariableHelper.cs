@@ -43,6 +43,8 @@ namespace Octopus.Shellfish.Windows
                 startInfo.EnvironmentVariables[variable.Key] = variable.Value;
         }
 
+        // Note this always returns a new dictionary, the cached dictionary itself must never be handed out.
+        // Callers add their own custom variables to the result which could leak them into a later process.
         static Dictionary<string, string> GetTargetUserEnvironmentVariables(NetworkCredential runAs)
         {
             var cacheKey = $"{runAs.Domain}\\{runAs.UserName}";
@@ -56,7 +58,7 @@ namespace Octopus.Shellfish.Windows
 
                 // Otherwise the cache will generally be valid, except for the (hopefully) rare case where a variable was added/changed for the specific user
                 if (EnvironmentVariablesForUserCache.TryGetValue(cacheKey, out var cached))
-                    return cached;
+                    return new Dictionary<string, string>(cached);
 
                 Dictionary<string, string> targetUserEnvironmentVariables;
                 using (var token = AccessToken.Logon(runAs.UserName, runAs.Password, runAs.Domain))
@@ -68,7 +70,7 @@ namespace Octopus.Shellfish.Windows
                 // Cache the target user's environment variables so we don't have to load them every time
                 // The downside is that once we target a certain user account, their variables are snapshotted in time
                 EnvironmentVariablesForUserCache[cacheKey] = targetUserEnvironmentVariables;
-                return targetUserEnvironmentVariables;
+                return new Dictionary<string, string>(targetUserEnvironmentVariables);
             }
         }
 
